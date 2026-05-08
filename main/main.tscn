@@ -1,0 +1,91 @@
+[gd_scene format=3 uid="uid://bj471ejvthh7q"]
+
+[ext_resource type="PackedScene" uid="uid://clyn5hktkloeb" path="res://player/player.tscn" id="1_xwkvk"]
+[ext_resource type="Texture2D" uid="uid://dokfetex6247x" path="res://assets/crosshair.png" id="2_c651c"]
+
+[sub_resource type="Environment" id="Environment_7dm0k"]
+background_mode = 1
+background_color = Color(0.3366205, 0.4967469, 0.6770567, 1)
+
+[sub_resource type="CameraAttributesPhysical" id="CameraAttributesPhysical_ig7tw"]
+
+[sub_resource type="Compositor" id="Compositor_0xm2m"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0xm2m"]
+albedo_color = Color(0.58456355, 0.58456355, 0.37060308, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_7dm0k"]
+material = SubResource("StandardMaterial3D_0xm2m")
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ig7tw"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_0xm2m"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_h2yge"]
+
+[node name="Main" type="Node3D" unique_id=616048893]
+
+[node name="Player" parent="." unique_id=689909326 instance=ExtResource("1_xwkvk")]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=522813345]
+environment = SubResource("Environment_7dm0k")
+camera_attributes = SubResource("CameraAttributesPhysical_ig7tw")
+compositor = SubResource("Compositor_0xm2m")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="WorldEnvironment" unique_id=1557168554]
+transform = Transform3D(1, 0, 0, 0, 0.70710677, 0.70710677, 0, -0.70710677, 0.70710677, 0, 0, 0)
+light_energy = 0.205
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." unique_id=1658145386]
+transform = Transform3D(30, 0, 0, 0, 30, 0, 0, 0, 30, 0, -16.871742, 0)
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="StaticBody3D" unique_id=1310266157]
+mesh = SubResource("BoxMesh_7dm0k")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" unique_id=1998183845]
+shape = SubResource("BoxShape3D_ig7tw")
+
+[node name="Cube" type="StaticBody3D" parent="." unique_id=2144373386]
+transform = Transform3D(5, 0, 0, 0, 5, 0, 0, 0, 5, -8.891151, 0.24088097, -10.568218)
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Cube" unique_id=1693883177]
+mesh = SubResource("BoxMesh_0xm2m")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Cube" unique_id=806407367]
+shape = SubResource("BoxShape3D_ig7tw")
+
+[node name="Cube2" type="StaticBody3D" parent="." unique_id=909269129]
+transform = Transform3D(5, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 6.403343)
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Cube2" unique_id=1061920477]
+mesh = SubResource("BoxMesh_h2yge")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Cube2" unique_id=725130370]
+shape = SubResource("BoxShape3D_ig7tw")
+
+[node name="UILayer" type="CanvasLayer" parent="." unique_id=2082795784]
+
+[node name="UI" type="Control" parent="UILayer" unique_id=895487671]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TextureRect" type="TextureRect" parent="UILayer/UI" unique_id=193434148]
+modulate = Color(1, 1, 1, 0.627451)
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -20.0
+offset_top = -20.0
+offset_right = 20.0
+offset_bottom = 20.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = ExtResource("2_c651c")

@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://btjoignq14sh0"]
+
+[ext_resource type="Script" uid="uid://c00sx1t5rr3od" path="res://portal/portal.gd" id="1_sfjos"]
+[ext_resource type="Shader" uid="uid://6ymg4fc5msnj" path="res://portal/portal_shader.gdshader" id="2_508n2"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_x3c8y"]
+render_priority = 0
+shader = ExtResource("2_508n2")
+
+[sub_resource type="QuadMesh" id="QuadMesh_lquwl"]
+material = SubResource("ShaderMaterial_x3c8y")
+size = Vector2(1, 2)
+
+[node name="Portal" type="Node3D" unique_id=120377781 node_paths=PackedStringArray("mesh", "viewport", "camera")]
+script = ExtResource("1_sfjos")
+mesh = NodePath("PortalMesh")
+viewport = NodePath("SubViewport")
+camera = NodePath("SubViewport/Camera3D")
+
+[node name="PortalMesh" type="MeshInstance3D" parent="." unique_id=1442616274]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, 0)
+mesh = SubResource("QuadMesh_lquwl")
+
+[node name="SubViewport" type="SubViewport" parent="." unique_id=401294231]
+
+[node name="Camera3D" type="Camera3D" parent="SubViewport" unique_id=1223785924]
