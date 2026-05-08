@@ -126,13 +126,14 @@ func _update_hover_target() -> void:
 	var center := viewport.get_visible_rect().size * 0.5
 	var origin := camera.project_ray_origin(center)
 	var direction := camera.project_ray_normal(center)
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * interact_distance)
-	query.collide_with_areas = true
-	query.collide_with_bodies = true
-	query.collision_mask = interact_collision_mask
-	query.exclude = [self]
-
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var hit := PortalManager.raycast_through_portals(
+		origin,
+		direction,
+		interact_distance,
+		interact_collision_mask,
+		[self],
+		4
+	)
 	if hit.is_empty():
 		_set_hovered_interactable(null)
 		return
@@ -231,7 +232,8 @@ func _try_open_portal(is_left: bool) -> void:
 	if portal_debug_logs:
 		print("Player: sending portal transform to PortalManager (%s side)" % ["LEFT" if is_left else "RIGHT"])
 	var wall_body := collider as PhysicsBody3D
-	PortalManager.open_portal(portal_transform, is_left, wall_body)
+	PortalManager.register_portal_surface(is_left, wall_body)
+	PortalManager.open_portal(portal_transform, is_left)
 
 
 func teleport_via_portal(new_transform: Transform3D, new_velocity: Vector3) -> void:
@@ -239,3 +241,17 @@ func teleport_via_portal(new_transform: Transform3D, new_velocity: Vector3) -> v
 	velocity = new_velocity
 	if player_camera != null:
 		player_camera.sync_after_teleport()
+
+
+func get_portal_probe_point() -> Vector3:
+	if player_camera != null:
+		var camera := player_camera.get_active_camera()
+		if camera != null:
+			return camera.global_position
+	return global_transform.origin + Vector3.UP * 1.2
+
+
+func get_portal_probe_points() -> Array[Vector3]:
+	var head := get_portal_probe_point()
+	var feet := global_transform.origin + Vector3.UP * 0.4
+	return [head, feet]
