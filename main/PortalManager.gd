@@ -7,11 +7,17 @@ const PORTAL_FLIP := Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
 @export var traversal_distance_threshold: float = 0.0
 @export var portal_entry_collision_window: float = 0.8
 @export var portal_reentry_clear_distance: float = 0.35
+@export_range(1, 4, 1) var portal_render_depth: int = 4
+@export_range(0.0, 0.25, 0.005) var portal_clip_bias: float = 0.04
 
 var left_portal: Portal = null
 var right_portal: Portal = null
 var left_surface_body: PhysicsBody3D = null
 var right_surface_body: PhysicsBody3D = null
+var _left_viewports: Array[SubViewport] = []
+var _right_viewports: Array[SubViewport] = []
+var _left_cameras: Array[Camera3D] = []
+var _right_cameras: Array[Camera3D] = []
 var _player: Player = null
 var _teleport_cooldown_left: float = 0.0
 var _last_left_probe_distances: Array[float] = []
@@ -55,8 +61,7 @@ func open_portal(portal_transform: Transform3D, is_left: bool) -> void:
 	print("PortalManager: opened %s portal at %s" % [side, portal_transform.origin])
 
 	if left_portal != null and right_portal != null:
-		left_portal.link_portal(right_portal)
-		right_portal.link_portal(left_portal)
+		_ensure_portal_render_stack()
 		print("PortalManager: linked LEFT <-> RIGHT portals")
 		_distance_initialized = false
 
@@ -85,27 +90,162 @@ func _update_portal_cameras() -> void:
 	if src_camera == null:
 		return
 
+	var render_depth := clampi(portal_render_depth, 1, Portal.PORTAL_MAX_RENDER_DEPTH)
+	_ensure_portal_render_stack()
+
+	var portal_layers := Portal.get_all_render_layers_mask(render_depth)
+	var scene_cull_mask := src_camera.cull_mask & ~portal_layers
+	src_camera.cull_mask = scene_cull_mask | Portal.get_render_layer_mask(0)
+
+	_sync_portal_viewport_sizes(render_depth)
+	_update_render_stack_textures(render_depth)
+
 	var src_transform := src_camera.get_global_transform_interpolated()
+	var through_left: Array[Transform3D] = []
+	var through_right: Array[Transform3D] = []
+	through_left.resize(render_depth)
+	through_right.resize(render_depth)
+	through_left[0] = _transform_through_portal(src_transform, left_portal, right_portal)
+	through_right[0] = _transform_through_portal(src_transform, right_portal, left_portal)
 
-	left_portal.camera.fov = src_camera.fov
-	left_portal.camera.near = src_camera.near
-	left_portal.camera.far = src_camera.far
-	left_portal.camera.cull_mask = src_camera.cull_mask
-	right_portal.camera.fov = src_camera.fov
-	right_portal.camera.near = src_camera.near
-	right_portal.camera.far = src_camera.far
-	right_portal.camera.cull_mask = src_camera.cull_mask
+	for depth in range(1, render_depth):
+		through_left[depth] = _transform_through_portal(through_right[depth - 1], left_portal, right_portal)
+		through_right[depth] = _transform_through_portal(through_left[depth - 1], right_portal, left_portal)
 
-	left_portal.camera.global_transform = _transform_through_portal(
-		src_transform,
-		left_portal,
-		right_portal
-	)
-	right_portal.camera.global_transform = _transform_through_portal(
-		src_transform,
-		right_portal,
-		left_portal
-	)
+	for depth in range(render_depth):
+		var next_portal_layer := Portal.get_render_layer_mask(depth + 1) if depth + 1 < render_depth else 0
+		_configure_portal_camera(
+			_right_cameras[depth],
+			src_camera,
+			through_left[depth],
+			scene_cull_mask,
+			next_portal_layer,
+			right_portal
+		)
+		_configure_portal_camera(
+			_left_cameras[depth],
+			src_camera,
+			through_right[depth],
+			scene_cull_mask,
+			next_portal_layer,
+			left_portal
+		)
+
+
+func _ensure_portal_render_stack() -> void:
+	if left_portal == null or right_portal == null:
+		return
+
+	var render_depth := clampi(portal_render_depth, 1, Portal.PORTAL_MAX_RENDER_DEPTH)
+	left_portal.ensure_render_layers(render_depth)
+	right_portal.ensure_render_layers(render_depth)
+	_ensure_portal_viewports(left_portal, _left_viewports, _left_cameras, "Left", render_depth)
+	_ensure_portal_viewports(right_portal, _right_viewports, _right_cameras, "Right", render_depth)
+	_update_render_stack_textures(render_depth)
+
+
+func _ensure_portal_viewports(
+	portal: Portal,
+	viewports: Array[SubViewport],
+	cameras: Array[Camera3D],
+	label: String,
+	render_depth: int
+) -> void:
+	viewports.resize(render_depth)
+	cameras.resize(render_depth)
+	viewports[0] = portal.viewport
+	cameras[0] = portal.camera
+	if cameras[0] != null:
+		cameras[0].current = true
+
+	for depth in range(1, render_depth):
+		if viewports[depth] != null and is_instance_valid(viewports[depth]):
+			continue
+
+		var viewport := SubViewport.new()
+		viewport.name = "%sPortalViewportDepth%d" % [label, depth]
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		portal.add_child(viewport)
+
+		var camera := Camera3D.new()
+		camera.name = "Camera3D"
+		camera.current = true
+		viewport.add_child(camera)
+
+		viewports[depth] = viewport
+		cameras[depth] = camera
+
+
+func _update_render_stack_textures(render_depth: int) -> void:
+	if _left_viewports.size() < render_depth or _right_viewports.size() < render_depth:
+		return
+
+	for depth in range(render_depth):
+		left_portal.set_render_texture(depth, _right_viewports[depth].get_texture())
+		right_portal.set_render_texture(depth, _left_viewports[depth].get_texture())
+
+
+func _sync_portal_viewport_sizes(render_depth: int) -> void:
+	var visible_rect := get_viewport().get_visible_rect()
+	var target_size := Vector2i(maxi(1, int(visible_rect.size.x)), maxi(1, int(visible_rect.size.y)))
+
+	for depth in range(render_depth):
+		_set_viewport_size(_left_viewports[depth], target_size)
+		_set_viewport_size(_right_viewports[depth], target_size)
+
+
+func _set_viewport_size(viewport: SubViewport, target_size: Vector2i) -> void:
+	if viewport != null and viewport.size != target_size:
+		viewport.size = target_size
+
+
+func _copy_camera_projection(source: Camera3D, target: Camera3D) -> void:
+	target.projection = source.projection
+	target.keep_aspect = source.keep_aspect
+	target.fov = source.fov
+	target.size = source.size
+	target.frustum_offset = source.frustum_offset
+	target.h_offset = source.h_offset
+	target.v_offset = source.v_offset
+	target.near = source.near
+	target.far = source.far
+	target.cull_mask = source.cull_mask
+
+
+func _configure_portal_camera(
+	target: Camera3D,
+	source: Camera3D,
+	camera_transform: Transform3D,
+	scene_cull_mask: int,
+	visible_portal_layer: int,
+	exit_portal: Portal
+) -> void:
+	if target == null:
+		return
+
+	target.global_transform = camera_transform
+	_copy_camera_projection(source, target)
+	target.near = _get_portal_clip_near(source, camera_transform, exit_portal)
+	target.cull_mask = scene_cull_mask | visible_portal_layer
+
+
+func _get_portal_clip_near(source: Camera3D, camera_transform: Transform3D, exit_portal: Portal) -> float:
+	var base_near := maxf(source.near, 0.01)
+	if exit_portal == null:
+		return base_near
+
+	var forward := (-camera_transform.basis.z).normalized()
+	var plane_normal := exit_portal.get_surface_normal()
+	var denom := plane_normal.dot(forward)
+	if absf(denom) < 0.001:
+		return base_near
+
+	var distance_to_plane := plane_normal.dot(exit_portal.global_transform.origin - camera_transform.origin) / denom
+	if distance_to_plane <= base_near:
+		return base_near
+
+	var max_near := maxf(base_near, source.far - 0.01)
+	return clampf(distance_to_plane + portal_clip_bias, base_near, max_near)
 
 
 func _try_traverse(from_portal: Portal, to_portal: Portal) -> void:
@@ -124,7 +264,6 @@ func _try_traverse(from_portal: Portal, to_portal: Portal) -> void:
 		_sync_probe_distance_buffers(probe_points)
 		return
 
-	var moving_into_portal := _player.velocity.dot(from_portal.get_surface_normal()) < -0.01
 	var reentry_blocked := (from_portal == _reentry_block_portal)
 	var crossed_with_any_probe := false
 
@@ -138,7 +277,7 @@ func _try_traverse(from_portal: Portal, to_portal: Portal) -> void:
 			crossed_with_any_probe = true
 		previous_distances[i] = current_distance
 
-	if crossed_with_any_probe and moving_into_portal and not reentry_blocked:
+	if crossed_with_any_probe and not reentry_blocked:
 		_teleport_player(from_portal, to_portal)
 		return
 
@@ -153,7 +292,7 @@ func _teleport_player(from_portal: Portal, to_portal: Portal) -> void:
 	new_transform.origin += to_portal.get_surface_normal() * 0.04
 	var transformed_velocity := _transform_direction_through_portal(_player.velocity, from_portal, to_portal)
 	_player.teleport_via_portal(new_transform, transformed_velocity)
-	_teleport_cooldown_left = min(portal_teleport_cooldown, 0.03)
+	_teleport_cooldown_left = portal_teleport_cooldown
 	_reentry_block_portal = to_portal
 	_sync_probe_distance_buffers(_player.get_portal_probe_points())
 	print("PortalManager: player traversed from %s to %s vel=%s" % [from_portal.name, to_portal.name, transformed_velocity])
@@ -161,7 +300,7 @@ func _teleport_player(from_portal: Portal, to_portal: Portal) -> void:
 
 func _transform_through_portal(source: Transform3D, from_portal: Portal, to_portal: Portal) -> Transform3D:
 	var local := from_portal.global_transform.affine_inverse() * source
-	return to_portal.global_transform * local * PORTAL_FLIP
+	return to_portal.global_transform * PORTAL_FLIP * local
 
 
 func _transform_direction_through_portal(direction: Vector3, from_portal: Portal, to_portal: Portal) -> Vector3:
@@ -225,8 +364,10 @@ func _try_add_wall_exception(portal: Portal, wall_body: PhysicsBody3D, probe_pos
 
 	var distance := portal.signed_distance_to_plane(probe_pos)
 	var in_bounds := portal.is_point_within_portal(probe_pos)
-	var moving_into := _player.velocity.dot(portal.get_surface_normal()) < -0.01
-	if in_bounds and distance > -0.2 and distance < portal_entry_collision_window and moving_into:
+	# Keep the wall collision disabled while the probe is inside the portal aperture
+	# and close to the portal plane from either side. This prevents snap-back when
+	# the player slows/stops while partially inside the portal.
+	if in_bounds and abs(distance) < portal_entry_collision_window:
 		_player.add_collision_exception_with(wall_body)
 		_ignored_bodies.append(wall_body)
 

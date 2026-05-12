@@ -9,9 +9,10 @@ shader = ExtResource("2_508n2")
 
 [sub_resource type="QuadMesh" id="QuadMesh_lquwl"]
 material = SubResource("ShaderMaterial_x3c8y")
-size = Vector2(1, 2)
+size = Vector2(3, 3)
 
 [node name="Portal" type="Node3D" unique_id=120377781 node_paths=PackedStringArray("mesh", "viewport", "camera")]
+transform = Transform3D(3, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0)
 script = ExtResource("1_sfjos")
 mesh = NodePath("PortalMesh")
 viewport = NodePath("SubViewport")

@@ -1,14 +1,20 @@
 extends Node3D
 class_name Portal
 
+const PORTAL_RENDER_LAYER_START := 16
+const PORTAL_MAX_RENDER_DEPTH := 4
+
 @export var mesh : MeshInstance3D
 @export var viewport : SubViewport
 @export var camera : Camera3D
 @export_range(0.1, 10.0, 0.1) var traversal_padding: float = 0.35
 @export_range(0.01, 2.0, 0.01) var traversal_depth: float = 0.75
 
+var _render_meshes: Array[MeshInstance3D] = []
+
 func _ready() -> void:
 	_make_material_unique_per_instance()
+	ensure_render_layers(1)
 	if viewport != null:
 		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	print("Portal ready: node=%s viewport_id=%d camera_id=%d" % [
@@ -16,6 +22,52 @@ func _ready() -> void:
 		viewport.get_instance_id() if viewport != null else -1,
 		camera.get_instance_id() if camera != null else -1
 	])
+
+
+static func get_render_layer_mask(depth: int) -> int:
+	return 1 << (PORTAL_RENDER_LAYER_START + depth)
+
+
+static func get_all_render_layers_mask(depth_count: int = PORTAL_MAX_RENDER_DEPTH) -> int:
+	var mask := 0
+	for depth in range(clampi(depth_count, 1, PORTAL_MAX_RENDER_DEPTH)):
+		mask = mask | get_render_layer_mask(depth)
+	return mask
+
+
+func ensure_render_layers(depth_count: int) -> void:
+	if mesh == null or mesh.mesh == null:
+		return
+
+	depth_count = clampi(depth_count, 1, PORTAL_MAX_RENDER_DEPTH)
+	if _render_meshes.is_empty():
+		_render_meshes.append(mesh)
+
+	while _render_meshes.size() < depth_count:
+		var depth := _render_meshes.size()
+		var render_mesh := MeshInstance3D.new()
+		render_mesh.name = "PortalMeshDepth%d" % depth
+		render_mesh.mesh = mesh.mesh
+		render_mesh.transform = mesh.transform
+		render_mesh.material_override = _duplicate_portal_material()
+		add_child(render_mesh)
+		_render_meshes.append(render_mesh)
+
+	for depth in _render_meshes.size():
+		var render_mesh := _render_meshes[depth]
+		render_mesh.visible = depth < depth_count
+		render_mesh.layers = get_render_layer_mask(depth) if depth < depth_count else 0
+
+
+func set_render_texture(depth: int, texture: Texture2D) -> void:
+	if depth < 0 or depth >= _render_meshes.size():
+		return
+
+	var portal_material := _render_meshes[depth].material_override as ShaderMaterial
+	if portal_material == null:
+		return
+
+	portal_material.set_shader_parameter("portal_tex", texture)
 
 
 func _make_material_unique_per_instance() -> void:
@@ -34,6 +86,15 @@ func _make_material_unique_per_instance() -> void:
 		unique_material.get_instance_id(),
 		name
 	])
+
+
+func _duplicate_portal_material() -> Material:
+	var base_material := mesh.material_override
+	if base_material == null and mesh.mesh != null:
+		base_material = mesh.mesh.surface_get_material(0)
+	if base_material == null:
+		return null
+	return base_material.duplicate(true)
 
 
 func get_surface_normal() -> Vector3:

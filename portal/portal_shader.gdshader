@@ -1,11 +1,9 @@
 shader_type spatial;
+render_mode unshaded;
 
-uniform sampler2D portal_tex;
+uniform sampler2D portal_tex : filter_linear, repeat_disable;
 
 void fragment() {
-    vec2 uv = UV;
-
-    uv.x = 1.0 - uv.x;
-
-    ALBEDO = texture(portal_tex, uv).rgb;
+	vec2 uv = clamp(SCREEN_UV, vec2(0.0), vec2(1.0));
+	ALBEDO = textureLod(portal_tex, uv, 0.0).rgb;
 }
