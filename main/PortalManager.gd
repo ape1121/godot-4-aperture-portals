@@ -7,7 +7,8 @@ const PORTAL_FLIP := Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
 @export var traversal_distance_threshold: float = 0.0
 @export var portal_entry_collision_window: float = 0.8
 @export var portal_reentry_clear_distance: float = 0.35
-@export_range(1, 4, 1) var portal_render_depth: int = 4
+@export_range(1, 4, 1) var portal_render_depth: int = 2
+@export_range(0.25, 1.0, 0.05) var portal_render_scale: float = 0.5
 @export_range(0.0, 0.25, 0.005) var portal_clip_bias: float = 0.04
 
 var left_portal: Portal = null
@@ -62,6 +63,7 @@ func open_portal(portal_transform: Transform3D, is_left: bool) -> void:
 
 	if left_portal != null and right_portal != null:
 		_ensure_portal_render_stack()
+		_apply_source_camera_portal_layers()
 		print("PortalManager: linked LEFT <-> RIGHT portals")
 		_distance_initialized = false
 
@@ -93,9 +95,12 @@ func _update_portal_cameras() -> void:
 	var render_depth := clampi(portal_render_depth, 1, Portal.PORTAL_MAX_RENDER_DEPTH)
 	_ensure_portal_render_stack()
 
-	var portal_layers := Portal.get_all_render_layers_mask(render_depth)
-	var scene_cull_mask := src_camera.cull_mask & ~portal_layers
-	src_camera.cull_mask = scene_cull_mask | Portal.get_render_layer_mask(0)
+	var scene_cull_mask := _apply_source_camera_portal_layers(src_camera, render_depth)
+
+	var should_render := _is_portal_visible_to_camera(src_camera, left_portal) or _is_portal_visible_to_camera(src_camera, right_portal)
+	if not should_render:
+		_set_portal_viewports_active(render_depth, false)
+		return
 
 	_sync_portal_viewport_sizes(render_depth)
 	_update_render_stack_textures(render_depth)
@@ -109,8 +114,8 @@ func _update_portal_cameras() -> void:
 	through_right[0] = _transform_through_portal(src_transform, right_portal, left_portal)
 
 	for depth in range(1, render_depth):
-		through_left[depth] = _transform_through_portal(through_right[depth - 1], left_portal, right_portal)
-		through_right[depth] = _transform_through_portal(through_left[depth - 1], right_portal, left_portal)
+		through_left[depth] = _transform_through_portal(through_left[depth - 1], left_portal, right_portal)
+		through_right[depth] = _transform_through_portal(through_right[depth - 1], right_portal, left_portal)
 
 	for depth in range(render_depth):
 		var next_portal_layer := Portal.get_render_layer_mask(depth + 1) if depth + 1 < render_depth else 0
@@ -131,6 +136,26 @@ func _update_portal_cameras() -> void:
 			left_portal
 		)
 
+	_set_portal_viewports_active(render_depth, true)
+
+
+func _apply_source_camera_portal_layers(camera: Camera3D = null, render_depth: int = -1) -> int:
+	if camera == null:
+		_ensure_player_ref()
+		if _player == null or _player.player_camera == null:
+			return 0
+		camera = _player.player_camera.get_active_camera()
+		if camera == null:
+			return 0
+
+	if render_depth < 0:
+		render_depth = clampi(portal_render_depth, 1, Portal.PORTAL_MAX_RENDER_DEPTH)
+
+	var portal_layers := Portal.get_all_render_layers_mask(render_depth)
+	var scene_cull_mask := camera.cull_mask & ~portal_layers
+	camera.cull_mask = scene_cull_mask | Portal.get_render_layer_mask(0)
+	return scene_cull_mask
+
 
 func _ensure_portal_render_stack() -> void:
 	if left_portal == null or right_portal == null:
@@ -139,22 +164,26 @@ func _ensure_portal_render_stack() -> void:
 	var render_depth := clampi(portal_render_depth, 1, Portal.PORTAL_MAX_RENDER_DEPTH)
 	left_portal.ensure_render_layers(render_depth)
 	right_portal.ensure_render_layers(render_depth)
-	_ensure_portal_viewports(left_portal, _left_viewports, _left_cameras, "Left", render_depth)
-	_ensure_portal_viewports(right_portal, _right_viewports, _right_cameras, "Right", render_depth)
+	_ensure_portal_viewports(left_portal, true, "Left", render_depth)
+	_ensure_portal_viewports(right_portal, false, "Right", render_depth)
 	_update_render_stack_textures(render_depth)
 
 
 func _ensure_portal_viewports(
 	portal: Portal,
-	viewports: Array[SubViewport],
-	cameras: Array[Camera3D],
+	is_left: bool,
 	label: String,
 	render_depth: int
 ) -> void:
+	var viewports: Array[SubViewport] = _left_viewports if is_left else _right_viewports
+	var cameras: Array[Camera3D] = _left_cameras if is_left else _right_cameras
 	viewports.resize(render_depth)
 	cameras.resize(render_depth)
 	viewports[0] = portal.viewport
 	cameras[0] = portal.camera
+	var shared_world := get_viewport().world_3d
+	if viewports[0] != null:
+		viewports[0].world_3d = shared_world
 	if cameras[0] != null:
 		cameras[0].current = true
 
@@ -164,16 +193,24 @@ func _ensure_portal_viewports(
 
 		var viewport := SubViewport.new()
 		viewport.name = "%sPortalViewportDepth%d" % [label, depth]
-		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		viewport.world_3d = shared_world
 		portal.add_child(viewport)
 
 		var camera := Camera3D.new()
 		camera.name = "Camera3D"
-		camera.current = true
 		viewport.add_child(camera)
+		camera.current = true
 
 		viewports[depth] = viewport
 		cameras[depth] = camera
+
+	if is_left:
+		_left_viewports = viewports
+		_left_cameras = cameras
+	else:
+		_right_viewports = viewports
+		_right_cameras = cameras
 
 
 func _update_render_stack_textures(render_depth: int) -> void:
@@ -187,7 +224,10 @@ func _update_render_stack_textures(render_depth: int) -> void:
 
 func _sync_portal_viewport_sizes(render_depth: int) -> void:
 	var visible_rect := get_viewport().get_visible_rect()
-	var target_size := Vector2i(maxi(1, int(visible_rect.size.x)), maxi(1, int(visible_rect.size.y)))
+	var target_size := Vector2i(
+		maxi(1, int(visible_rect.size.x * portal_render_scale)),
+		maxi(1, int(visible_rect.size.y * portal_render_scale))
+	)
 
 	for depth in range(render_depth):
 		_set_viewport_size(_left_viewports[depth], target_size)
@@ -197,6 +237,42 @@ func _sync_portal_viewport_sizes(render_depth: int) -> void:
 func _set_viewport_size(viewport: SubViewport, target_size: Vector2i) -> void:
 	if viewport != null and viewport.size != target_size:
 		viewport.size = target_size
+
+
+func _set_portal_viewports_active(render_depth: int, active: bool) -> void:
+	var update_mode := SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
+	for depth in range(render_depth):
+		_set_viewport_update_mode(_left_viewports[depth], update_mode)
+		_set_viewport_update_mode(_right_viewports[depth], update_mode)
+
+
+func _set_viewport_update_mode(viewport: SubViewport, update_mode: int) -> void:
+	if viewport != null and viewport.render_target_update_mode != update_mode:
+		viewport.render_target_update_mode = update_mode
+
+
+func _is_portal_visible_to_camera(camera: Camera3D, portal: Portal) -> bool:
+	if portal == null or not portal.visible:
+		return false
+
+	var half_size := portal.get_bounds()
+	if camera.global_position.distance_to(portal.global_transform.origin) < half_size.length() + 0.5:
+		return true
+
+	if camera.is_position_in_frustum(portal.global_transform.origin):
+		return true
+
+	var local_corners := [
+		Vector3(-half_size.x, -half_size.y, 0.0),
+		Vector3(half_size.x, -half_size.y, 0.0),
+		Vector3(-half_size.x, half_size.y, 0.0),
+		Vector3(half_size.x, half_size.y, 0.0),
+	]
+	for corner in local_corners:
+		if camera.is_position_in_frustum(portal.to_global(corner)):
+			return true
+
+	return false
 
 
 func _copy_camera_projection(source: Camera3D, target: Camera3D) -> void:
